@@ -32,10 +32,11 @@ And it is **cross-platform**: via MCP, one memory store is shared by Claude Code
 | Phones / tablets (gateway, "base-station" mode) | `membridge gateway`: browsers on iOS / Android / tablets (built-in pocket-note page, add-to-home-screen) and any HTTP client such as iOS Shortcuts; Android can also run a full node via Termux ([mobile guide](docs/mobile.md)) | ✅ v0.11 |
 | Browser extension | Doubao, Kimi, ChatGPT web, … | 📋 |
 
-## Status (v0.33)
+## Status (v0.34)
 
 | Capability | Status |
 |---|---|
+| **Register critical facts by table (v0.34, scene-agnostic)** — instead of asking the AI to judge "is this important?" mid-conversation, two finite, enumerable layers: ① **hard-profile slots** `slots` (28 preset keys across `identity` / `job` / `work` / `life` / `finance`, plus arbitrary custom keys and `--scene`). Register any field meeting **any two** of: reused across sessions / costly to get wrong / finite & enumerable (account, email, rule, path, version — not prose) / confirmed once and reused long-term; then `slots check` at the start of every task and inherit across devices. ② **structured event ledger** `ledger` (date / scene / subject / item / channel / account-email / version / status / receipt, CSV alias bulk import) — one line per application, approval, reimbursement, or bill. Anything else stays out of the store and is located by `session-ingest`'s one-line index. Zero LLM, stdlib only, content freezing (append-only, no rewriting), PAMS-consistent, exact-content dedup | ✅ v0.34 |
 | **Session index + rule pinning + skip classification (v0.33)** — `session-ingest` scans session archives read-only and writes one **syncable index line per task** (date + title + artifact filenames + session id): zero LLM, no conversation body, content-deduplicated, PAMS still applies. It closes the last gap where a task was finished but never written to the store. Memories tagged `rule` / `lesson` / `勿再` are kept in the hook's candidate pool regardless of heat ranking and get priority when task keywords match. `sync` / `fetch` now split skips into **normal** (archived / self-published / duplicate) and **⚠️ abnormal** (passphrase or corrupt packet), so "fetched 0" is no longer misread as a broken sync | ✅ v0.33 |
 | **Automatic injection (v0.32)** | After `membridge hook --install`, a hook feeds the **matching** memories into the context at session start and/or on each message. `--warm` precomputes a heat-ranked candidate pool plus the handoff workbench into `~/.membridge/inject-cache.json` while the machine is idle, so conversation time only reads that cache — milliseconds, no DB open, no embedding pass. **No match means not a single byte is emitted** (silence contract), so irrelevant memories never burn tokens. It appends only its own hook entry (the command carries the `-m membridge hook` marker), leaves every other hook untouched, and backs up the host config before writing; `--uninstall` removes just its own. `--events session` pays the cost once per session, `--events prompt` once per message | ✅ v0.32 |
 | **Zero-config cross-device sync (the password is written into the project docs, in encrypted form)** — the channel key is **deterministically derived from a source-code seed** (PBKDF2-HMAC-SHA256, 200,000 rounds, stdlib only), so every end computes it locally and gets **byte-identical** results; the channel folder no longer holds a plaintext key file. The README publishes the algorithm / salt / round count / self-check ciphertext verbatim, so **any AI or language can derive the key and open packets without installing this project**. Local historical passphrases (env var / vault) no longer shadow it, and **as of v0.31.1 a leftover `channel.key` in the channel folder no longer shadows it either** — the derived value is the single source of truth, and an old key is only a fallback for opening packets sealed by not-yet-upgraded devices | ✅ v0.31 / v0.31.1 |
@@ -624,6 +625,22 @@ When a user says "I did this on another computer", check in this order:
 that the work was never done** (real incident, 2026-11-08). Likewise, `sync`
 reporting `fetched 0, normal skips N` means there is nothing new to receive,
 not a broken channel.
+
+### 10. New in v0.34: register critical facts by table
+
+```bash
+membridge slots show [--scene work]               # list current slot values
+membridge slots check [--scene job]               # start-of-task check
+membridge slots set <key> <value> [--scene work]  # append-only update, never rewrites old nodes
+membridge ledger list [--scene job] [--subject company]
+membridge ledger add --date 2026-12-27 --scene job --subject company --item role --email addr --status applied
+membridge ledger import <CSV path>                # bulk import applications / approvals / bills
+```
+
+Criteria (scene-agnostic; register a field when **any two** hold): reused across
+sessions, costly to get wrong, finite & enumerable (not narrative prose), and
+confirmed once and valid long-term. Everything else stays out of the store;
+`session-ingest` keeps only a one-line index to locate the original archive.
 
 ## Relationship to the paper
 

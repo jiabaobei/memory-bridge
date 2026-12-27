@@ -22,8 +22,8 @@ import sys
 from pathlib import Path
 from typing import List, Optional
 
-from . import (capabilities, dss, heat, hook, injection, privacy, retrieval,
-               session_ingest, transport)
+from . import (capabilities, dss, heat, hook, injection, privacy, registration,
+               retrieval, session_ingest, transport)
 from .embeddings import HashingEmbedder, embedder_identity
 from .node import MemoryNode
 from .privacy import classify_scene, default_migration, preload_allowed
@@ -1245,6 +1245,99 @@ def cmd_session_ingest(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_slots(args: argparse.Namespace) -> int:
+    """v0.34 硬档案槽位表：跨场景按表登记，开工三查照表核对，不靠语义判断。"""
+    store = _open_store(args)
+    action = (args.action or "show").strip()
+    scene = (getattr(args, "scene", "") or "").strip().lower()
+    cur = registration.current_slots(store)
+    if action == "set":
+        key = (args.key or "").strip()
+        value = (args.value or "").strip()
+        if not key or not value:
+            print("用法：membridge slots set <key> <value> [--scene work|life|job|...]")
+            store.close()
+            return 1
+        tag_scene = scene or registration.DEFAULT_SLOTS.get(key, ("custom", ""))[0]
+        content = registration.slot_line(key, value)
+        tags = ["slot", "slot:" + key, "hard-profile", "scene:" + tag_scene]
+        if getattr(args, "dry_run", False):
+            print(f"[dry] {content} | {','.join(tags)}")
+        else:
+            added = registration.append_node(
+                store, capabilities.best_embedder(), content, tags)
+            print(f"{'已登记' if added else '同值已存在，跳过'} [{tag_scene}] {key} = {value}")
+    else:
+        scenes = registration.slot_scenes(store)
+        keys = [k for k in registration.DEFAULT_SLOTS.keys()] + [
+            k for k in cur if k not in registration.DEFAULT_SLOTS]
+        if scene:
+            keys = [k for k in keys if scenes.get(k, "custom") == scene]
+        present = [k for k in keys if cur.get(k)]
+        missing = [k for k in keys if not cur.get(k)]
+        if action == "check":
+            print(f"槽位核对{('（场景 ' + scene + '）') if scene else ''}："
+                  f"已登记 {len(present)}/{len(keys)}")
+            for k in keys:
+                label = registration.DEFAULT_SLOTS[k][1] if k in registration.DEFAULT_SLOTS else "自定义"
+                print(f"  {'OK' if cur.get(k) else '--'} [{scenes.get(k, 'custom')}] "
+                      f"{k}({label}) = {cur.get(k, '未登记')}")
+            if missing:
+                print("缺失：" + ", ".join(missing) + "（开工先向用户确认后 slots set）")
+            else:
+                print("该范围槽位齐全，可直接开工。")
+        else:
+            for k in keys:
+                label = registration.DEFAULT_SLOTS[k][1] if k in registration.DEFAULT_SLOTS else "自定义"
+                print(f"[{scenes.get(k, 'custom')}] {k}({label}) = {cur.get(k, '未登记')}")
+    store.close()
+    return 0
+
+
+def cmd_ledger(args: argparse.Namespace) -> int:
+    """v0.34 结构化事件流水：跨场景 append-only，支持投递/审批/报账批量导入。"""
+    store = _open_store(args)
+    action = (args.action or "list").strip()
+    embedder = capabilities.best_embedder()
+    tags = ["ledger", "event"]
+    if action == "add":
+        fields = {k: getattr(args, k, "") or "" for k in registration.LEDGER_FIELDS}
+        if not fields["场景"] and getattr(args, "scene", ""):
+            fields["场景"] = args.scene.strip()
+        content = registration.ledger_line(fields)
+        added = registration.append_node(store, embedder, content, tags)
+        print(f"{'已记入流水' if added else '同条已存在，跳过'}：{content}")
+    elif action == "import":
+        path = args.path or ""
+        rows = registration.read_csv(path)
+        added = dup = 0
+        for fields in rows:
+            if registration.append_node(store, embedder,
+                                        registration.ledger_line(fields), tags):
+                added += 1
+            else:
+                dup += 1
+        print(f"导入 {path}：已写入 {added} 条，判重跳过 {dup} 条")
+    else:
+        rows = registration.ledger_rows(store)
+        total = len(rows)
+        subject = getattr(args, "主体", "") or ""
+        status = getattr(args, "状态", "") or ""
+        scene = (getattr(args, "scene", "") or "").strip().lower()
+        if subject:
+            rows = [r for r in rows if subject.lower() in r["主体"].lower()]
+        if status:
+            rows = [r for r in rows if status.lower() in r["状态"].lower()]
+        if scene:
+            rows = [r for r in rows if scene.lower() in r["场景"].lower()]
+        rows = rows[:args.limit]
+        for r in rows:
+            print(registration.ledger_line(r))
+        print(f"合计显示 {len(rows)} 条（总流水 {total} 条）")
+    store.close()
+    return 0
+
+
 def main(argv: Optional[List[str]] = None) -> int:
     _utf8_console()
     parser = argparse.ArgumentParser(
@@ -1543,6 +1636,32 @@ def main(argv: Optional[List[str]] = None) -> int:
                    help="可选标注（默认空 = 不标注）")
     p.add_argument("--verbose", action="store_true", help="逐条打印索引")
     p.set_defaults(func=cmd_session_ingest)
+
+    p = sub.add_parser("slots",
+                       help="硬档案槽位表：show / set / check（v0.34，跨场景固定关键字段登记）")
+    p.add_argument("action", nargs="?", default="show",
+                   choices=["show", "set", "check"], help="动作（默认 show）")
+    p.add_argument("key", nargs="?", help="slots set 的槽位键名")
+    p.add_argument("value", nargs="?", help="slots set 的槽位值")
+    p.add_argument("--scene", default="",
+                   help="场景过滤/归属：identity/job/work/life/finance/custom")
+    p.add_argument("--dry-run", action="store_true", help="只打印拟写入内容")
+    p.set_defaults(func=cmd_slots)
+
+    p = sub.add_parser("ledger",
+                       help="结构化事件流水：list / add / import（v0.34，跨场景 append-only）")
+    p.add_argument("action", nargs="?", default="list",
+                   choices=["list", "add", "import"], help="动作（默认 list）")
+    p.add_argument("path", nargs="?", help="ledger import 的 CSV 路径")
+    for opt, field in (("--date", "日期"), ("--subject", "主体"),
+                       ("--item", "事项"), ("--channel", "渠道"),
+                       ("--email", "账号邮箱"), ("--version", "版本附件"),
+                       ("--status", "状态"), ("--receipt", "回执")):
+        p.add_argument(opt, dest=field, default="",
+                       help=("按%s过滤" if opt in ("--subject", "--status") else "%s") % field)
+    p.add_argument("--scene", default="", help="按场景过滤（job/work/life/finance/...）")
+    p.add_argument("--limit", type=int, default=50, help="list 最多显示条数")
+    p.set_defaults(func=cmd_ledger)
 
     args = parser.parse_args(argv)
     return args.func(args)

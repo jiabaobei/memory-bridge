@@ -25,10 +25,11 @@
 
 同时，记忆桥是**跨平台**的：通过 MCP 协议，同一个记忆库可以被 Claude Code、Cursor、Cline 等任意 MCP 客户端共享使用（平台覆盖详情见下文矩阵）。
 
-## 当前能力（v0.33）
+## 当前能力（v0.34）
 
 | 能力 | 说明 | 状态 |
 |---|---|---|
+| **关键信息按表登记（v0.34，跨场景）** | 不靠 AI 临场判断「这条重不重要」，改为有限、可枚举、按表登记的两层：①**硬档案槽位表** `slots`（identity/job/work/life/finance 共 28 个预置键＋任意自定义键＋`--scene`），满足「跨会话复用／错漏代价高／有限可枚举／一次确认长期有效」任意两条即登记一次、开工 `slots check` 照表核对、跨设备自动继承；②**结构化事件流水** `ledger`（日期/场景/主体/事项/渠道/账号邮箱/版本附件/状态/回执，CSV 别名批量导入），投递、审批、报账、缴费一行一条。不满足的一律不进库，仍由 `session-ingest` 一行索引定位；两者零 LLM、核心零依赖、内容冻结（只新增不改写）、PAMS 一致、逐条内容判重 | ✅ v0.34 |
 | **跨设备互通零配置**（密码写在项目文档里，加密形态） | 通道密钥由**源码种子确定性派生**（PBKDF2-HMAC-SHA256 200000 轮，纯标准库），各端各自算、逐字节相同；通道目录不再存明文口令。README 逐字公布算法/盐/轮数/自检密文，**任何 AI 或语言不装本项目也能独立算出密钥并解包**。本机历史口令（环境变量 / 保险库）不再盖住它；**v0.31.1 起通道目录里残留的旧 `channel.key` 也不再能盖过派生值**，旧钥匙只作解包备用 | ✅ v0.31 / v0.31.1 |
 | 时间窗检索（Hindsight 借鉴·只取结构层） | `scope` 新增 `at:` 时间窗：相对量 `at:7d` / `at:12h` / `at:30m` / `at:2w`、月 `at:2026-09`、日 `at:2026-09-20`、区间 `at:2026-09-01..2026-09-20`（任一端可省，**右端点含当日整天**）——对齐 Hindsight recall 的第 4 路 temporal，先过滤再融合；纯标准库解析、写法非法一律＝不过滤，`tag:` / `scene:` / `kind:` 老用法逐字节不变 | ✅ v0.30 |
 | 证据计数（proof count，Hindsight 借鉴） | 按边表统计「这条记忆被多少条**不同**记忆引用」（入边出边去重）：`search` 结果行尾只读尾注 `· 被 N 条记忆引用`，RRF **同分时作次级排序键**；**注入块刻意不加**（每轮常驻 token 优先省）。v0.14 起就落库、却一直只在内部可见的边关系数，第一次对外可见 | ✅ v0.30 |
@@ -412,6 +413,11 @@ membridge apply delta.json                              # 并入差分包
 membridge publish --dir "D:\百度网盘同步盘\membridge"                   # 发到网盘通道（零口令，自动派生）
 membridge fetch   --dir "D:\百度网盘同步盘\membridge"                   # 从网盘取回（零口令，自动派生）
 membridge session-ingest --dry-run --verbose             # 只读扫描会话归档，先看后写（每个任务一行索引）
+membridge slots check [--scene job]                      # 开工三查：核对跨场景硬档案槽位
+membridge slots set <key> <value> [--scene work]         # 按表登记关键字段（追加，不改旧值）
+membridge ledger list [--scene job] [--subject 公司]     # 列出结构化事件流水
+membridge ledger add --date 2026-12-27 --scene job --subject 公司 --item 岗位 --email 邮箱 --status 已投
+membridge ledger import <CSV路径>                        # 批量导入投递/审批/报账/缴费回执
 membridge stats                                         # 记忆库概况
 membridge channel                                       # 通道一致性体检：本机与其他设备是否指向同一云盘通道
 membridge gateway                                       # 手机/平板接入网关（基站模式，口令保护；--allow 加 IP 白名单）

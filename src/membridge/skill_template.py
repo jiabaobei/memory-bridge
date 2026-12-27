@@ -30,6 +30,10 @@ description: 跨设备跨平台的持久记忆（记忆桥）。当用户要求"
    failed 行用硬句式：试过什么；因为什么失败；除非什么改变否则别重试。
 5. **体检**：记忆疑似没写进来、同步失灵、或用户问"你到底记住了什么"时，
    先跑体检命令拿事实，再回答——不要凭印象说"应该记住了"。
+6. **关键信息按表登记（v0.34，跨场景）**：满足「跨会话复用 / 错漏代价高 /
+   有限可枚举 / 一次确认长期有效」任意两条的硬字段（身份、账号、邮箱、口径、
+   路径、截止、规则版本等），开工时用 `slots check` 核对、用户确认后
+   `slots set` 登记；结构化事件用 `ledger` 落一行。不靠 AI 临场判断重要性。
 
 ## 命令
 
@@ -67,6 +71,16 @@ membridge import-md <路径> --tags imported --min-len 8
 membridge session-ingest                       # 写入索引
 membridge session-ingest --dry-run --verbose   # 先看后写，逐条核对
 membridge session-ingest <归档目录> --since 2026-11-01
+
+# 硬档案槽位表（跨场景 identity/job/work/life/finance/custom，按表登记不靠语义判断）
+membridge slots show [--scene work]              # 列出槽位当前值
+membridge slots check [--scene job]              # 开工三查：核对预置槽位是否齐全
+membridge slots set <key> <value> [--scene work] # 登记/更新（追加新节点，不改旧值）
+
+# 结构化事件流水（跨场景 append-only：投递/审批/报账/缴费一行一条）
+membridge ledger list [--scene job] [--subject 公司] [--status 已投]
+membridge ledger add --date 2026-12-27 --scene job --subject 公司 --item 岗位 --email 邮箱 --version v12b --status 已投 --receipt 回执
+membridge ledger import <CSV路径>                # 批量导入回执/事件表，逐条判重
 ```
 
 要点：
@@ -83,6 +97,10 @@ membridge session-ingest <归档目录> --since 2026-11-01
   （2026-11-08 真机事故：把「没入库」说成了「没有文件」）。
 - 隐私词照走 PAMS 自动判定（命中即 `local` 永不上云），与单条 `add` 同一套规则。
 - 逐条按内容精确判重：重复跑安全，不会产生重复记忆。
+- `slots` / `ledger` 是「关键信息按表登记」的两层：会话正文仍只存一行索引，
+  但跨会话复用、错漏代价高的硬字段按固定槽位登记一次即可继承；
+  结构化事件（投递/审批/报账/缴费）一行一条、支持 CSV 批量导入，
+  两者都只新增节点、不改写既有记忆，且按内容精确判重。
 
 ### 交接班
 
