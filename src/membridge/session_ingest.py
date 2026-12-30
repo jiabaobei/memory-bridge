@@ -159,6 +159,26 @@ def index_line(entry: Dict) -> str:
     return out + f" | 会话:{entry['sid']}"
 
 
+_SID_SUFFIX_RE = re.compile(r"\| 会话:([^\s|]+)$")
+
+
+def session_sid_of(content: str) -> Optional[str]:
+    """若 content 是一行式会话索引（末尾带 `| 会话:<sid>`），返回 sid；否则 None。"""
+    m = _SID_SUFFIX_RE.search(content or "")
+    return m.group(1) if m else None
+
+
+def has_sid(store, sid: str) -> bool:
+    """库中是否已存在末尾标记恰为 `| 会话:<sid>` 的索引节点（精确后缀，非前缀模糊匹配）。"""
+    if not sid:
+        return False
+    marker = f"| 会话:{sid}"
+    return store.conn.execute(
+        "SELECT 1 FROM nodes WHERE substr(content, ?) = ? LIMIT 1",
+        (-len(marker), marker),
+    ).fetchone() is not None
+
+
 def has_session_index(store, entry: Dict) -> bool:
     """按会话 sid 判重：该 sid 已有索引就不再新增，不依赖产出文件名不变。
 
@@ -167,11 +187,7 @@ def has_session_index(store, entry: Dict) -> bool:
     只查不改（内容冻结：绝不改写或删除既有节点），substr 精确匹配末尾
     `| 会话:<sid>`，不受 LIKE 通配符影响。
     """
-    marker = f"| 会话:{entry['sid']}"
-    return store.conn.execute(
-        "SELECT 1 FROM nodes WHERE substr(content, ?) = ? LIMIT 1",
-        (-len(marker), marker),
-    ).fetchone() is not None
+    return has_sid(store, entry["sid"])
 
 
 def scan(root: Path, since: str = "", limit: int = 300,

@@ -19,6 +19,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
+from . import session_ingest
 from .node import MemoryNode
 from .privacy import preload_allowed
 from .schema import WATERMARK_PREFIX, local_manifest, manifest_fp, reconcile
@@ -229,16 +230,27 @@ def apply_delta(store: MemoryStore, delta: Delta) -> Dict[str, Any]:
 
     local_fps = {fingerprint(n.content) for n in store.all_nodes()}
     added = skipped = 0
+    batch_sids = set()
     with store.transaction():
         if incoming and not local_id:
             store._set_meta("embedder_id", json.dumps(incoming, ensure_ascii=False))
         for d in delta.nodes:
             node = MemoryNode.from_dict(d)
-            if fingerprint(node.content) in local_fps:
+            fp = fingerprint(node.content)
+            if fp in local_fps:
                 skipped += 1
                 continue
+            # v0.34.2：会话索引从同步包进来同样按 sid 判重。本地采集判重管不到对端包，
+            # 否则对端同 sid 不同「产出窗口」的索引行会绕过内容指纹去重重复入库。
+            sid = session_ingest.session_sid_of(node.content)
+            if sid and (sid in batch_sids or session_ingest.has_sid(store, sid)):
+                skipped += 1
+                local_fps.add(fp)
+                continue
+            if sid:
+                batch_sids.add(sid)
             store.add(node)
-            local_fps.add(fingerprint(node.content))
+            local_fps.add(fp)
             added += 1
 
         known = {n.node_id for n in store.all_nodes()}
