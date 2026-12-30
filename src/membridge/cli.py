@@ -1213,11 +1213,10 @@ def cmd_session_ingest(args: argparse.Namespace) -> int:
                         json.dumps(embedder_identity(embedder), ensure_ascii=False))
     added = dup = 0
     for entry in entries:
-        content = session_ingest.index_line(entry)
-        if store.conn.execute("SELECT 1 FROM nodes WHERE content = ?",
-                              (content,)).fetchone():
+        if session_ingest.has_session_index(store, entry):
             dup += 1
             continue
+        content = session_ingest.index_line(entry)
         if not args.dry_run:
             node = MemoryNode(
                 content=content,

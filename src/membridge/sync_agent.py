@@ -61,6 +61,21 @@ def _filter_edges(delta: Delta, node_ids: set) -> List:
     return [e for e in delta.edges if e[0] in node_ids and e[1] in node_ids]
 
 
+def _filter_edges_v2(delta: Delta, node_ids: set) -> List:
+    return [e for e in delta.edges_v2 if e[0] in node_ids and e[1] in node_ids]
+
+
+def _subset_delta(delta: Delta, nodes: List[Dict]) -> Delta:
+    """v0.34.1：按子集节点构造差分包，并完整保留 seq/schema/schema_fp/edges_v2。"""
+    ids = {n["node_id"] for n in nodes}
+    return Delta(
+        from_device=delta.from_device, to_device=delta.to_device,
+        nodes=nodes, edges=_filter_edges(delta, ids),
+        edges_v2=_filter_edges_v2(delta, ids), embedder=delta.embedder,
+        seq=delta.seq, schema=delta.schema, schema_fp=delta.schema_fp,
+    )
+
+
 def _hours_since_last_publish(store: MemoryStore) -> float:
     raw = store._get_meta(LAST_PUBLISH_KEY)
     if not raw:
@@ -115,11 +130,10 @@ def ingest_new_sessions(store, out=print) -> int:
                             json.dumps(embedder_identity(embedder), ensure_ascii=False))
         added = dup = 0
         for entry in entries:
-            content = session_ingest.index_line(entry)
-            if store.conn.execute("SELECT 1 FROM nodes WHERE content = ?",
-                                  (content,)).fetchone():
+            if session_ingest.has_session_index(store, entry):
                 dup += 1
                 continue
+            content = session_ingest.index_line(entry)
             node = MemoryNode(
                 content=content,
                 embedding=embedder.embed(content),
@@ -188,24 +202,22 @@ def run_autosync(store_path: Optional[str] = None, passphrase: Optional[str] = N
         embedder_info=embedder_identity(capabilities.best_embedder()),
     )
     published = 0
+    routine_sent = False
     if delta.nodes:
         important, routine = _split_by_importance(delta)
         last_h = _hours_since_last_publish(store)
         if important:
             out(f"检测到 {len(important)} 条重要记忆：立即上云")
-            chosen_ids = {n["node_id"] for n in important}
-            pkg = Delta(
-                from_device=delta.from_device, to_device=delta.to_device,
-                nodes=important, edges=_filter_edges(delta, chosen_ids),
-                embedder=delta.embedder,
-            )
-            path = tr.publish(passphrase=pass_, delta=pkg)
+            path = tr.publish(passphrase=pass_, delta=_subset_delta(delta, important))
             published += 1 if path else 0
-        elif len(routine) >= ROUTINE_BATCH or last_h >= ROUTINE_MAX_DELAY_HOURS:
+        # v0.34.1：普通记忆独立判断批量条件（原为 elif，同轮有重要记忆就被挤掉、永远发不出）
+        if routine and (len(routine) >= ROUTINE_BATCH or last_h >= ROUTINE_MAX_DELAY_HOURS):
             out(f"普通记忆 {len(routine)} 条，达到批量条件（≥{ROUTINE_BATCH} 条或 ≥24h）：批量上云")
-            path = tr.publish(passphrase=pass_, delta=delta)
-            published += 1 if path else 0
-        else:
+            rpath = tr.publish(passphrase=pass_, delta=_subset_delta(delta, routine))
+            if rpath:
+                published += 1
+                routine_sent = True
+        elif routine:
             out(f"普通记忆 {len(routine)} 条未达批量条件（≥{ROUTINE_BATCH} 条或 ≥24h），暂缓")
     else:
         out("没有需要发布的新记忆")
@@ -220,7 +232,9 @@ def run_autosync(store_path: Optional[str] = None, passphrase: Optional[str] = N
         out("⚠️ 通道身份不一致：本机通道 ID 与云盘身份证（channel.json）不符，"
             "疑似与其他设备分裂到了不同通道——运行 membridge channel 查看")
     out(f"自动同步完成（发布 {published} 个差分包）")
-    with store.transaction():
-        store._set_meta(LAST_PUBLISH_KEY, str(time.time()))
+    # v0.34.1：只在真正发布普通包时刷新 last_publish_at——空转或仅发重要包不再重置 24h 计时
+    if routine_sent:
+        with store.transaction():
+            store._set_meta(LAST_PUBLISH_KEY, str(time.time()))
     store.close()
     return 0

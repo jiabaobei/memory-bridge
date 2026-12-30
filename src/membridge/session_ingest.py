@@ -159,6 +159,21 @@ def index_line(entry: Dict) -> str:
     return out + f" | 会话:{entry['sid']}"
 
 
+def has_session_index(store, entry: Dict) -> bool:
+    """按会话 sid 判重：该 sid 已有索引就不再新增，不依赖产出文件名不变。
+
+    v0.34.1 修复：旧版按 content 精确判重，而 content 含「最后出现的 N 个产出」，
+    会话进行中产出列表每轮变化 → 同一会话每轮都新增一条索引（冗余过半）。
+    只查不改（内容冻结：绝不改写或删除既有节点），substr 精确匹配末尾
+    `| 会话:<sid>`，不受 LIKE 通配符影响。
+    """
+    marker = f"| 会话:{entry['sid']}"
+    return store.conn.execute(
+        "SELECT 1 FROM nodes WHERE substr(content, ?) = ? LIMIT 1",
+        (-len(marker), marker),
+    ).fetchone() is not None
+
+
 def scan(root: Path, since: str = "", limit: int = 300,
          max_files: int = 6) -> List[Dict]:
     """只读扫描；按路径排序保证确定性，超 limit 截断（防止超大目录拖慢）。"""
